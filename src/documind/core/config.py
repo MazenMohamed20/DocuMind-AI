@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 900
     CHUNK_OVERLAP: int = 150
 
+    # OCR for scanned pages and images. Needs requirements-ocr.txt; without it a
+    # scan is reported as unreadable instead of being indexed as blank pages.
+    OCR_ENABLED: bool = True
+    OCR_MIN_CHARS: int = 24  # a PDF page with less text than this is treated as a scan
+    OCR_DPI: int = 200  # rendering resolution handed to the recogniser
+    OCR_MAX_PAGES: int = 60  # cap per file, so one huge scan cannot hang an upload
+
     # Retrieval.
     TOP_K: int = 5
     MIN_COVERAGE: float = 0.3
