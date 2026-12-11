@@ -86,7 +86,15 @@ class RagPipeline:
         if len(data) > limit:
             raise ValueError(f"file is larger than the {self.config.MAX_UPLOAD_MB} MB limit")
 
-        pages = load_pages(filename, data)
+        started = time.perf_counter()
+        pages = load_pages(
+            filename,
+            data,
+            ocr=self.config.OCR_ENABLED,
+            ocr_min_chars=self.config.OCR_MIN_CHARS,
+            ocr_dpi=self.config.OCR_DPI,
+            ocr_max_pages=self.config.OCR_MAX_PAGES,
+        )
         document_id = uuid.uuid4().hex[:12]
         chunks = chunk_pages(
             document_id=document_id,
@@ -101,10 +109,31 @@ class RagPipeline:
             size_bytes=len(data),
             page_count=len(pages),
             chunks=chunks,
+            ocr_pages=sum(1 for page in pages if page.ocr),
         )
         return {
             "document": record.as_dict(),
             "preview": chunks[0].text[:400] if chunks else "",
+            "took_ms": int((time.perf_counter() - started) * 1000),
+        }
+
+    # ----------------------------------------------------------------- index
+    def stats(self) -> dict:
+        """What is indexed right now, and how the index is kept up to date."""
+        stats = self.store.stats()
+        stats["chunk_size"] = self.config.CHUNK_SIZE
+        stats["chunk_overlap"] = self.config.CHUNK_OVERLAP
+        stats["indexing"] = "incremental"
+        return stats
+
+    def rebuild_index(self) -> dict:
+        """Re-encode every chunk. Not needed for ordinary uploads or deletions."""
+        started = time.perf_counter()
+        chunks = self.store.rebuild()
+        return {
+            "rebuilt": True,
+            "chunks": chunks,
+            "took_ms": int((time.perf_counter() - started) * 1000),
         }
 
     # ------------------------------------------------------------------ ask
