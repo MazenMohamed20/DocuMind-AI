@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DocuMind AI</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --panel-2: #171f2b;
+    --line: #222c3a;
+    --text: #e6edf6;
+    --muted: #8b9bb1;
+    --accent: #4f8cff;
+    --accent-soft: rgba(79, 140, 255, 0.12);
+    --ok: #3ddc97;
+    --warn: #ffb454;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 18px 26px; border-bottom: 1px solid var(--line); background: rgba(11,15,20,.85);
+    position: sticky; top: 0; backdrop-filter: blur(8px); z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+    background: linear-gradient(140deg, #4f8cff, #7c5cff); font-weight: 700; font-size: 15px;
+  }
+  .brand h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+  .brand p { margin: 0; font-size: 12px; color: var(--muted); }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    font-size: 12px; color: var(--muted); border: 1px solid var(--line);
+    padding: 4px 10px; border-radius: 999px; background: var(--panel);
+  }
+  .badge b { color: var(--text); font-weight: 600; }
+  main {
+    display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px;
+    padding: 20px 26px 40px; max-width: 1240px; margin: 0 auto;
+  }
+  @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  .card h2 {
+    font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+    margin: 0; padding: 16px 18px 12px;
+  }
+  #drop {
+    margin: 0 18px 16px; padding: 26px 16px; text-align: center; border-radius: 12px;
+    border: 1.5px dashed #2c3a4d; color: var(--muted); cursor: pointer; transition: .15s;
+  }
+  #drop.hot { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  #drop strong { color: var(--text); display: block; margin-bottom: 4px; font-size: 14px; }
+  #drop small { font-size: 12px; }
+  .docs { list-style: none; margin: 0; padding: 0 12px 14px; display: grid; gap: 8px; }
+  .docs li {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .docs .meta { min-width: 0; flex: 1; }
+  .docs .name { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .docs .sub { font-size: 11.5px; color: var(--muted); }
+  .docs button {
+    background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px;
+    width: 26px; height: 26px; cursor: pointer; line-height: 1;
+  }
+  .docs button:hover { color: #ff6b6b; border-color: #4a2530; }
+  .empty { padding: 0 18px 18px; color: var(--muted); font-size: 13px; }
+  .chat { display: flex; flex-direction: column; min-height: 560px; }
+  #log { flex: 1; padding: 6px 18px 18px; display: grid; gap: 14px; align-content: start; }
+  .turn { display: grid; gap: 8px; }
+  .q {
+    justify-self: end; max-width: 78%; background: var(--accent-soft); border: 1px solid #26405f;
+    padding: 10px 14px; border-radius: 12px 12px 2px 12px; font-size: 14px;
+  }
+  .a {
+    max-width: 92%; background: var(--panel-2); border: 1px solid var(--line);
+    padding: 14px 16px; border-radius: 12px 12px 12px 2px; font-size: 14.5px;
+  }
+  .a.notfound { border-color: #4a3a1f; }
+  .a .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .chip {
+    font-size: 11.5px; color: var(--text); background: #1d2734; border: 1px solid var(--line);
+    padding: 3px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); }
+  details { margin-top: 10px; }
+  details summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+  .src { margin-top: 8px; padding: 10px 12px; background: #0e141c; border: 1px solid var(--line); border-radius: 8px; }
+  .src .head { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .src pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9d5e4; }
+  form.ask { display: flex; gap: 10px; padding: 14px 18px 18px; border-top: 1px solid var(--line); }
+  textarea {
+    flex: 1; resize: none; min-height: 48px; max-height: 160px; padding: 12px 14px;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; font: inherit; outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  button.send {
+    align-self: flex-end; padding: 12px 20px; border-radius: 10px; border: 0; cursor: pointer;
+    background: linear-gradient(140deg, #4f8cff, #6f6bff); color: #fff; font-weight: 600;
+  }
+  button.send:disabled { opacity: .5; cursor: default; }
+  .status { padding: 0 18px 8px; font-size: 12px; color: var(--muted); min-height: 16px; }
+  .status.err { color: #ff8f8f; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">DM</div>
+    <div>
+      <h1>DocuMind AI</h1>
+      <p>Ask your own documents, get answers with sources</p>
+    </div>
+  </div>
+  <div class="badges" id="badges"></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Documents</h2>
+    <div id="drop">
+      <strong>Drop a file here</strong>
+      <small>or click to choose: PDF, DOCX, TXT, MD, HTML, CSV</small>
+      <input type="file" id="file" hidden multiple />
+    </div>
+    <ul class="docs" id="docs"></ul>
+    <div class="empty" id="docsEmpty">No documents yet.</div>
+  </section>
+
+  <section class="card chat">
+    <h2>Ask</h2>
+    <div id="log">
+      <div class="a">
+        Upload a document, then ask a question about it. Every answer lists the passage it came from.
+      </div>
+    </div>
+    <div class="status" id="status"></div>
+    <form class="ask" id="ask">
+      <textarea id="q" placeholder="What does the document say about...?" rows="1"></textarea>
+      <button class="send" id="send" type="submit">Ask</button>
+    </form>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const kb = (n) => n > 1024 * 1024 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+
+function setStatus(text, isError) {
+  $('status').textContent = text || '';
+  $('status').className = 'status' + (isError ? ' err' : '');
+}
+
+async function refreshInfo() {
+  try {
+    const info = await (await fetch('/api/v1/info')).json();
+    $('badges').innerHTML = [
+      ['embeddings', info.embedding_backend],
+      ['answers', info.answer_model],
+      ['chunks', info.chunks],
+    ].map(([k, v]) => `<span class="badge">${k} <b>${esc(v)}</b></span>`).join('');
+  } catch (e) { /* header badges are decoration */ }
+}
+
+async function refreshDocs() {
+  const data = await (await fetch('/api/v1/documents')).json();
+  const list = $('docs');
+  $('docsEmpty').style.display = data.count ? 'none' : 'block';
+  list.innerHTML = data.documents.map((d) => `
+    <li>
+      <div class="meta">
+        <div class="name" title="${esc(d.filename)}">${esc(d.filename)}</div>
+        <div class="sub">${d.page_count} page(s) · ${d.chunk_count} chunks · ${kb(d.size_bytes)}</div>
+      </div>
+      <button title="Remove" data-id="${esc(d.id)}">×</button>
+    </li>`).join('');
+  list.querySelectorAll('button[data-id]').forEach((btn) => {
+    btn.onclick = async () => {
+      await fetch('/api/v1/documents/' + btn.dataset.id, { method: 'DELETE' });
+      refreshDocs(); refreshInfo();
+    };
+  });
+}
+
+async function upload(files) {
+  for (const file of files) {
+    setStatus(`Indexing ${file.name}...`);
+    const body = new FormData();
+    body.append('file', file);
+    const res = await fetch('/api/v1/documents', { method: 'POST', body });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setStatus(`${file.name}: ${data.detail || res.status}`, true); continue; }
+    setStatus(`${data.document.filename} indexed: ${data.document.chunk_count} chunks from ${data.document.page_count} page(s).`);
+  }
+  refreshDocs(); refreshInfo();
+}
+
+function renderAnswer(q, data) {
+  const chips = data.sources.map((s) =>
+    `<span class="chip" title="${esc(s.text.slice(0, 180))}">[${s.marker}] ${esc(s.document)}${s.page ? ' p.' + s.page : ''} · ${s.score.toFixed(2)}</span>`
+  ).join('');
+  const detail = data.sources.length ? `
+    <details>
+      <summary>Passages used (${data.sources.length})</summary>
+      ${data.sources.map((s) => `
+        <div class="src">
+          <div class="head">[${s.marker}] ${esc(s.document)}${s.page ? ', page ' + s.page : ''} · score ${s.score.toFixed(3)}</div>
+          <pre>${esc(s.text)}</pre>
+        </div>`).join('')}
+    </details>` : '';
+  return `
+    <div class="turn">
+      <div class="q">${esc(q)}</div>
+      <div class="a ${data.found ? '' : 'notfound'}">
+        ${esc(data.answer)}
+        ${chips ? `<div class="chips">${chips}</div>` : ''}
+        <div class="hint">${esc(data.mode)} · ${data.took_ms} ms</div>
+        ${detail}
+      </div>
+    </div>`;
+}
+
+$('drop').onclick = () => $('file').click();
+$('file').onchange = (e) => { upload([...e.target.files]); e.target.value = ''; };
+['dragenter', 'dragover'].forEach((ev) => $('drop').addEventListener(ev, (e) => {
+  e.preventDefault(); $('drop').classList.add('hot');
+}));
+['dragleave', 'drop'].forEach((ev) => $('drop').addEventListener(ev, (e) => {
+  e.preventDefault(); $('drop').classList.remove('hot');
+}));
+$('drop').addEventListener('drop', (e) => upload([...e.dataTransfer.files]));
+
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('ask').requestSubmit(); }
+});
+
+$('ask').onsubmit = async (e) => {
+  e.preventDefault();
+  const question = $('q').value.trim();
+  if (!question) return;
+  $('q').value = '';
+  $('send').disabled = true;
+  setStatus('Searching the documents...');
+  try {
+    const res = await fetch('/api/v1/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.status);
+    $('log').insertAdjacentHTML('beforeend', renderAnswer(question, data));
+    setStatus('');
+  } catch (error) {
+    setStatus('Could not answer: ' + error.message, true);
+  } finally {
+    $('send').disabled = false;
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  }
+};
+
+refreshInfo(); refreshDocs();
+</script>
+</body>
+</html>
