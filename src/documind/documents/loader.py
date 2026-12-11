@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
 
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".markdown", ".html", ".htm", ".csv"}
+from documind.documents import ocr as ocr_backend
+
+SUPPORTED_EXTENSIONS = {
+    ".pdf", ".docx", ".txt", ".md", ".markdown", ".html", ".htm", ".csv",
+    ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp",
+}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
 _WHITESPACE = re.compile(r"[ \t\u00a0]+")
 _HEADING = re.compile(r"^\d+(\.\d+)*\.?\s+[A-Z]")
@@ -28,6 +34,7 @@ class EmptyDocument(ValueError):
 class Page:
     number: int | None
     text: str
+    ocr: bool = False
 
 
 @dataclass
@@ -39,8 +46,21 @@ class Chunk:
     text: str
 
 
-def load_pages(filename: str, data: bytes) -> list[Page]:
-    """Read a file's bytes into pages. PDFs keep their page numbers."""
+def load_pages(
+    filename: str,
+    data: bytes,
+    *,
+    ocr: bool = True,
+    ocr_min_chars: int = 24,
+    ocr_dpi: int = 200,
+    ocr_max_pages: int = 60,
+) -> list[Page]:
+    """Read a file's bytes into pages.
+
+    PDFs keep their page numbers. Pages whose text layer is missing or shorter
+    than `ocr_min_chars` are re-read with OCR when it is available, so a scanned
+    page and a digital page can sit in the same document.
+    """
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED_EXTENSIONS:
         raise UnsupportedDocument(
@@ -49,7 +69,15 @@ def load_pages(filename: str, data: bytes) -> list[Page]:
         )
 
     if suffix == ".pdf":
-        pages = _pdf_pages(data)
+        pages = _pdf_pages(
+            data,
+            ocr=ocr,
+            ocr_min_chars=ocr_min_chars,
+            ocr_dpi=ocr_dpi,
+            ocr_max_pages=ocr_max_pages,
+        )
+    elif suffix in IMAGE_EXTENSIONS:
+        pages = _image_pages(data)
     elif suffix == ".docx":
         pages = _docx_pages(data)
     elif suffix in {".html", ".htm"}:
@@ -60,7 +88,8 @@ def load_pages(filename: str, data: bytes) -> list[Page]:
     pages = [p for p in pages if p.text and p.text.strip()]
     if not pages:
         raise EmptyDocument(
-            "No extractable text in this file. Scanned PDFs need OCR first."
+            "No extractable text in this file. If it is a scan, install OCR "
+            f"(`{ocr_backend.INSTALL_HINT}`) or upload a PDF with a text layer."
         )
     return pages
 
@@ -74,18 +103,61 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def _pdf_pages(data: bytes) -> list[Page]:
+def _pdf_pages(
+    data: bytes,
+    *,
+    ocr: bool = True,
+    ocr_min_chars: int = 24,
+    ocr_dpi: int = 200,
+    ocr_max_pages: int = 60,
+) -> list[Page]:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
-    pages = []
+    pages: list[Page] = []
     for number, page in enumerate(reader.pages, start=1):
         try:
             text = page.extract_text() or ""
         except Exception:  # a broken page should not sink the whole document
             text = ""
         pages.append(Page(number, text))
+
+    if not ocr:
+        return pages
+
+    scanned = [page.number for page in pages if len(page.text.strip()) < ocr_min_chars]
+    if not scanned:
+        return pages
+
+    ready, reason = ocr_backend.status()
+    if not ready:
+        if len(scanned) == len(pages):
+            raise EmptyDocument(
+                "This PDF is a scan: every page is an image, with no text layer. "
+                + reason
+            )
+        return pages  # the pages that do have text are still worth indexing
+
+    for number, text in ocr_backend.pdf_pages_text(
+        data, scanned[:ocr_max_pages], dpi=ocr_dpi
+    ).items():
+        if not text.strip():
+            continue
+        for page in pages:
+            if page.number == number:
+                page.text = text
+                page.ocr = True
     return pages
+
+
+def _image_pages(data: bytes) -> list[Page]:
+    ready, reason = ocr_backend.status()
+    if not ready:
+        raise EmptyDocument("This is an image, so its text has to be read with OCR. " + reason)
+    text = ocr_backend.image_text(data)
+    if not text.strip():
+        raise EmptyDocument("OCR found no readable text in this image.")
+    return [Page(None, text, ocr=True)]
 
 
 def _docx_pages(data: bytes) -> list[Page]:
