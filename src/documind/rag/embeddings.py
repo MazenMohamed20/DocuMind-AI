@@ -3,6 +3,11 @@
 The default backend is a hashed TF-IDF vectoriser written in numpy: no model
 download, deterministic, and it works offline. Set EMBEDDING_BACKEND to
 "sentence-transformers" to swap in a small neural encoder instead.
+
+Both backends separate the two halves of the job, which is what makes indexing
+incremental: `encode_raw` turns text into a vector that depends on that text
+alone and is therefore safe to store forever, while `weight` applies the
+corpus-wide IDF scaling that changes whenever documents are added or removed.
 """
 
 from __future__ import annotations
@@ -70,36 +75,45 @@ class HashedTfidfEmbedder:
         self.dim = dim
         self.idf = np.ones(dim, dtype=np.float32)
 
-    def _raw(self, text: str) -> np.ndarray:
-        vector = np.zeros(self.dim, dtype=np.float32)
-        for token, count in Counter(tokenize(text)).items():
-            index, sign = _bucket(token, self.dim)
-            vector[index] += sign * (1.0 + math.log(count))
-        return vector
+    # ------------------------------------------------------- incremental API
+    def encode_raw(self, texts: list[str]) -> np.ndarray:
+        """Term-frequency vectors: no IDF, no normalisation, corpus-independent."""
+        matrix = np.zeros((len(texts), self.dim), dtype=np.float32)
+        for row, text in enumerate(texts):
+            vector = matrix[row]
+            for token, count in Counter(tokenize(text)).items():
+                index, sign = _bucket(token, self.dim)
+                vector[index] += sign * (1.0 + math.log(count))
+        return matrix
 
-    def fit(self, texts: list[str]) -> "HashedTfidfEmbedder":
-        if not texts:
+    def fit_from_vectors(self, matrix: np.ndarray) -> "HashedTfidfEmbedder":
+        """Refit IDF from raw vectors, without re-tokenising a single document."""
+        if matrix.size == 0:
             self.idf = np.ones(self.dim, dtype=np.float32)
             return self
-        document_frequency = np.zeros(self.dim, dtype=np.float32)
-        for text in texts:
-            document_frequency += (self._raw(text) != 0).astype(np.float32)
-        total = float(len(texts))
+        document_frequency = (matrix != 0).sum(axis=0).astype(np.float32)
+        total = float(matrix.shape[0])
         self.idf = (np.log((1.0 + total) / (1.0 + document_frequency)) + 1.0).astype(np.float32)
         return self
 
+    def weight(self, matrix: np.ndarray) -> np.ndarray:
+        """Apply the current IDF and L2-normalise each row."""
+        if matrix.size == 0:
+            return np.zeros((matrix.shape[0], self.dim), dtype=np.float32)
+        weighted = matrix * self.idf
+        norms = np.linalg.norm(weighted, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        return (weighted / norms).astype(np.float32)
+
+    # ----------------------------------------------------------- batch API
+    def fit(self, texts: list[str]) -> "HashedTfidfEmbedder":
+        return self.fit_from_vectors(self.encode_raw(texts))
+
     def transform(self, texts: list[str]) -> np.ndarray:
-        matrix = np.zeros((len(texts), self.dim), dtype=np.float32)
-        for row, text in enumerate(texts):
-            vector = self._raw(text) * self.idf
-            norm = float(np.linalg.norm(vector))
-            if norm > 0:
-                vector = vector / norm
-            matrix[row] = vector
-        return matrix
+        return self.weight(self.encode_raw(texts))
 
     def embed_query(self, text: str) -> np.ndarray:
-        return self.transform([text])[0]
+        return self.weight(self.encode_raw([text]))[0]
 
     def state(self) -> dict:
         return {"kind": self.name, "dim": self.dim, "idf": self.idf.tolist()}
@@ -112,7 +126,12 @@ class HashedTfidfEmbedder:
 
 
 class SentenceTransformerEmbedder:
-    """Optional neural encoder. Needs `pip install sentence-transformers`."""
+    """Optional neural encoder. Needs `pip install sentence-transformers`.
+
+    Its vectors already encode the meaning of one text on their own, so there is
+    no corpus-wide fitting step: `fit_from_vectors` is a no-op and `weight` keeps
+    the rows as they are.
+    """
 
     name = "sentence-transformers"
 
@@ -128,15 +147,24 @@ class SentenceTransformerEmbedder:
         self.dim = int(self.model.get_sentence_embedding_dimension())
         self.idf = np.ones(1, dtype=np.float32)
 
+    def encode_raw(self, texts: list[str]) -> np.ndarray:
+        encoded = self.model.encode(list(texts), normalize_embeddings=True)
+        return np.asarray(encoded, dtype=np.float32)
+
+    def fit_from_vectors(self, matrix: np.ndarray) -> "SentenceTransformerEmbedder":
+        return self
+
+    def weight(self, matrix: np.ndarray) -> np.ndarray:
+        return np.asarray(matrix, dtype=np.float32)
+
     def fit(self, texts: list[str]) -> "SentenceTransformerEmbedder":
         return self
 
     def transform(self, texts: list[str]) -> np.ndarray:
-        encoded = self.model.encode(list(texts), normalize_embeddings=True)
-        return np.asarray(encoded, dtype=np.float32)
+        return self.encode_raw(texts)
 
     def embed_query(self, text: str) -> np.ndarray:
-        return self.transform([text])[0]
+        return self.encode_raw([text])[0]
 
     def state(self) -> dict:
         return {"kind": self.name, "dim": self.dim}
