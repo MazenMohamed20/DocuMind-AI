@@ -79,7 +79,7 @@ def test_unrelated_question_is_refused(tmp_path):
 def test_unsupported_file_is_rejected(tmp_path):
     pipeline = make_pipeline(tmp_path)
     with pytest.raises(ValueError):
-        pipeline.ingest("photo.png", b"\x89PNG\r\n", "image/png")
+        pipeline.ingest("archive.zip", b"PK\x03\x04", "application/zip")
 
 
 def test_delete_removes_the_document(tmp_path):
@@ -138,3 +138,184 @@ def test_docx_is_parsed(tmp_path):
     answer = pipeline.ask("How fast are severity 1 incidents answered?")
     assert answer.found
     assert "30 minutes" in answer.answer
+
+
+# --------------------------------------------------------------------- OCR
+
+
+def scanned_pdf_bytes(lines: list[str], dpi: int = 200) -> bytes:
+    """A PDF that is only a picture of text: exactly what a scanner produces."""
+    import pymupdf
+
+    source = pymupdf.open()
+    page = source.new_page(width=595, height=842)
+    y = 90
+    for line in lines:
+        page.insert_text((70, y), line, fontsize=14)
+        y += 24
+    pixmap = page.get_pixmap(dpi=dpi)
+    scanned = pymupdf.open()
+    target = scanned.new_page(width=595, height=842)
+    target.insert_image(target.rect, stream=pixmap.tobytes("jpg"))
+    data = scanned.tobytes()
+    source.close()
+    scanned.close()
+    return data
+
+
+SCAN_LINES = [
+    "Northwind Employee Handbook",
+    "4. Cancellation",
+    "Either party may end the agreement with 30 days written notice.",
+    "Prepaid fees for the remaining period are refunded within 14 days.",
+    "5. Data retention",
+    "Uploaded documents are deleted 90 days after the account is closed.",
+]
+
+
+def test_scanned_pdf_is_read_with_ocr(tmp_path):
+    pytest.importorskip("pymupdf")
+    pytest.importorskip("rapidocr_onnxruntime")
+
+    pipeline = make_pipeline(tmp_path)
+    result = pipeline.ingest("scan.pdf", scanned_pdf_bytes(SCAN_LINES), "application/pdf")
+
+    assert result["document"]["ocr_pages"] == 1
+    assert result["document"]["chunk_count"] >= 1
+
+    answer = pipeline.ask("When are uploaded documents deleted?")
+    assert answer.found
+    assert "90 days" in answer.answer
+    assert answer.sources[0].document == "scan.pdf"
+    assert answer.sources[0].page == 1
+
+
+def test_image_is_read_with_ocr(tmp_path):
+    pymupdf = pytest.importorskip("pymupdf")
+    pytest.importorskip("rapidocr_onnxruntime")
+
+    page = pymupdf.open().new_page(width=595, height=842)
+    page.insert_text((70, 100), "Meridian memo", fontsize=16)
+    page.insert_text((70, 140), "Severity 1 incidents are answered within 30 minutes.", fontsize=14)
+    image = page.get_pixmap(dpi=200).tobytes("png")
+
+    pipeline = make_pipeline(tmp_path)
+    result = pipeline.ingest("memo.png", image, "image/png")
+
+    assert result["document"]["ocr_pages"] == 1
+    answer = pipeline.ask("How fast are severity 1 incidents answered?")
+    assert answer.found
+    assert "30 minutes" in answer.answer
+
+
+def test_scan_without_ocr_says_how_to_fix_it(tmp_path, monkeypatch):
+    from documind.documents import ocr as ocr_backend
+
+    monkeypatch.setattr(
+        ocr_backend, "status", lambda: (False, "OCR is not installed on this server.")
+    )
+    pipeline = make_pipeline(tmp_path)
+    with pytest.raises(ValueError) as error:
+        pipeline.ingest("scan.pdf", scanned_pdf_bytes(SCAN_LINES), "application/pdf")
+    assert "scan" in str(error.value).lower()
+    assert "OCR" in str(error.value)
+
+
+def test_partly_scanned_pdf_keeps_the_pages_it_can_read(tmp_path, monkeypatch):
+    """A digital page must not be lost because the next page is a scan."""
+    pymupdf = pytest.importorskip("pymupdf")
+    from documind.documents import ocr as ocr_backend
+
+    monkeypatch.setattr(
+        ocr_backend, "status", lambda: (False, "OCR is not installed on this server.")
+    )
+
+    document = pymupdf.open()
+    digital = document.new_page(width=595, height=842)
+    digital.insert_text((70, 100), "The support hotline is +20 100 000 0000.", fontsize=14)
+    scan = pymupdf.open(stream=scanned_pdf_bytes(SCAN_LINES), filetype="pdf")
+    document.insert_pdf(scan)
+    data = document.tobytes()
+
+    pipeline = make_pipeline(tmp_path)
+    result = pipeline.ingest("mixed.pdf", data, "application/pdf")
+
+    assert result["document"]["page_count"] == 1  # only the page with text survives
+    assert pipeline.ask("What is the support hotline?").found
+
+
+# --------------------------------------------------------- incremental index
+
+
+def stored_vectors(pipeline, document_id):
+    rows = pipeline.store._connection.execute(
+        "SELECT id, vector FROM chunks WHERE document_id = ? ORDER BY ordinal",
+        (document_id,),
+    ).fetchall()
+    return [(row["id"], bytes(row["vector"])) for row in rows]
+
+
+def test_adding_a_document_leaves_existing_vectors_untouched(tmp_path):
+    pipeline = make_pipeline(tmp_path)
+    first = pipeline.ingest("policy.txt", POLICY.encode(), "text/plain")["document"]["id"]
+    before = stored_vectors(pipeline, first)
+    assert before
+
+    second = pipeline.ingest(
+        "memo.txt",
+        b"Meridian Ltd invoice 4471. The delivery window is 09:00 to 12:00 on weekdays.",
+        "text/plain",
+    )["document"]["id"]
+
+    assert stored_vectors(pipeline, first) == before  # nothing re-encoded
+    assert pipeline.store.chunk_count() == len(before) + len(stored_vectors(pipeline, second))
+    # and the older document is still searchable after the corpus changed
+    assert pipeline.ask("How much notice do I need to cancel?").found
+
+
+def test_deleting_a_document_leaves_the_rest_searchable(tmp_path):
+    pipeline = make_pipeline(tmp_path)
+    first = pipeline.ingest("policy.txt", POLICY.encode(), "text/plain")["document"]["id"]
+    pipeline.ingest("memo.txt", b"The delivery window is 09:00 to 12:00 on weekdays.", "text/plain")
+
+    assert pipeline.store.delete_document(first)
+    assert pipeline.store.chunk_count() > 0
+    assert not pipeline.ask("How much notice do I need to cancel?").found
+    assert pipeline.ask("What is the delivery window?").found
+
+
+def test_index_stats_and_rebuild(tmp_path):
+    pipeline = make_pipeline(tmp_path)
+    pipeline.ingest("policy.txt", POLICY.encode(), "text/plain")
+
+    stats = pipeline.stats()
+    assert stats["documents"] == 1
+    assert stats["chunks"] > 0
+    assert stats["indexing"] == "incremental"
+    assert stats["embedding_backend"] == "hashed-tfidf"
+
+    rebuilt = pipeline.rebuild_index()
+    assert rebuilt["rebuilt"] is True
+    assert rebuilt["chunks"] == stats["chunks"]
+    assert pipeline.ask("How much notice do I need to cancel?").found
+
+
+def test_index_api_endpoints(tmp_path):
+    pipeline = make_pipeline(tmp_path)
+    app.state.pipeline = pipeline
+    client = TestClient(app)
+    client.post(
+        "/api/v1/documents",
+        files={"file": ("policy.txt", POLICY.encode(), "text/plain")},
+    )
+
+    stats = client.get("/api/v1/index")
+    assert stats.status_code == 200, stats.text
+    assert stats.json()["documents"] == 1
+
+    rebuilt = client.post("/api/v1/index/rebuild")
+    assert rebuilt.status_code == 200, rebuilt.text
+    assert rebuilt.json()["rebuilt"] is True
+
+    info = client.get("/api/v1/info").json()
+    assert "available" in info["ocr"]
