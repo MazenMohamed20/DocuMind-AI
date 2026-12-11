@@ -129,7 +129,7 @@
     <h2>Documents</h2>
     <div id="drop">
       <strong>Drop a file here</strong>
-      <small>or click to choose: PDF, DOCX, TXT, MD, HTML, CSV</small>
+      <small>or click to choose: PDF, DOCX, TXT, MD, HTML, CSV, or a scan (PNG, JPG)</small>
       <input type="file" id="file" hidden multiple />
     </div>
     <ul class="docs" id="docs"></ul>
@@ -168,6 +168,7 @@ async function refreshInfo() {
       ['embeddings', info.embedding_backend],
       ['answers', info.answer_model],
       ['chunks', info.chunks],
+      ['ocr', info.ocr && info.ocr.available ? 'on' : 'off'],
     ].map(([k, v]) => `<span class="badge">${k} <b>${esc(v)}</b></span>`).join('');
   } catch (e) { /* header badges are decoration */ }
 }
@@ -180,7 +181,7 @@ async function refreshDocs() {
     <li>
       <div class="meta">
         <div class="name" title="${esc(d.filename)}">${esc(d.filename)}</div>
-        <div class="sub">${d.page_count} page(s) · ${d.chunk_count} chunks · ${kb(d.size_bytes)}</div>
+        <div class="sub">${d.page_count} page(s) · ${d.chunk_count} chunks · ${kb(d.size_bytes)}${d.ocr_pages ? ` · OCR on ${d.ocr_pages} page(s)` : ''}</div>
       </div>
       <button title="Remove" data-id="${esc(d.id)}">×</button>
     </li>`).join('');
@@ -200,7 +201,8 @@ async function upload(files) {
     const res = await fetch('/api/v1/documents', { method: 'POST', body });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { setStatus(`${file.name}: ${data.detail || res.status}`, true); continue; }
-    setStatus(`${data.document.filename} indexed: ${data.document.chunk_count} chunks from ${data.document.page_count} page(s).`);
+    const ocr = data.document.ocr_pages ? ` (OCR on ${data.document.ocr_pages} page(s))` : '';
+    setStatus(`${data.document.filename} indexed: ${data.document.chunk_count} chunks from ${data.document.page_count} page(s)${ocr} in ${data.took_ms} ms.`);
   }
   refreshDocs(); refreshInfo();
 }
