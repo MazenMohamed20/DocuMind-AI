@@ -65,7 +65,7 @@ The old version re-tokenised and re-embedded the whole corpus on every upload. N
 
 - Adding a document encodes only its own chunks; existing rows are never rewritten. A test asserts the stored vectors of an earlier document are byte-identical after a later upload.
 - Deleting a document removes its rows and its share of the term statistics, nothing else.
-- Ingest time per document stays flat as the corpus grows (about 2 ms per document in the suite).
+- Ingest time per document stays flat as the corpus grows: a five-document run held at about 2 ms per upload while the index grew to 20 chunks.
 - `POST /api/v1/index/rebuild` exists for the one case that really needs it: changing the embedding backend or its width. A database written by the previous version is detected and rebuilt once, automatically.
 - `GET /api/v1/index` reports documents, chunks, OCR pages, average chunk size, database size, and whether a vector refresh is pending.
 
