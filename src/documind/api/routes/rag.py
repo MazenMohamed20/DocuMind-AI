@@ -18,16 +18,39 @@ class DocumentOut(BaseModel):
     page_count: int
     chunk_count: int
     uploaded_at: str
+    ocr_pages: int = 0
 
 
 class UploadOut(BaseModel):
     document: DocumentOut
     preview: str
+    took_ms: int
 
 
 class DocumentsOut(BaseModel):
     count: int
     documents: list[DocumentOut]
+
+
+class IndexOut(BaseModel):
+    documents: int
+    chunks: int
+    ocr_pages: int
+    embedding_backend: str
+    embedding_dim: int
+    average_chunk_terms: float
+    database_mb: float
+    vectors_pending_refresh: bool
+    last_upload_at: str | None
+    chunk_size: int
+    chunk_overlap: int
+    indexing: str
+
+
+class RebuildOut(BaseModel):
+    rebuilt: bool
+    chunks: int
+    took_ms: int
 
 
 class QueryIn(BaseModel):
@@ -91,6 +114,16 @@ async def delete_document(request: Request, document_id: str):
     if not _pipeline(request).store.delete_document(document_id):
         raise HTTPException(status_code=404, detail="document not found")
     return {"deleted": document_id}
+
+
+@router.get("/index", response_model=IndexOut, summary="Index statistics")
+async def index_stats(request: Request):
+    return _pipeline(request).stats()
+
+
+@router.post("/index/rebuild", response_model=RebuildOut, summary="Re-encode every chunk")
+async def rebuild_index(request: Request):
+    return _pipeline(request).rebuild_index()
 
 
 @router.post("/query", response_model=AnswerOut, summary="Ask a question about the documents")
