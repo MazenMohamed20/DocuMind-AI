@@ -1,0 +1,4 @@
+# Optional: read scanned pages and images instead of rejecting them.
+# Installs a bundled ONNX recogniser (no model download, no API key).
+pymupdf>=1.24
+rapidocr-onnxruntime>=1.3
