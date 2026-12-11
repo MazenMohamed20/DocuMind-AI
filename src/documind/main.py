@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from documind.api.routes.health import router as health_router
 from documind.api.routes.rag import router as rag_router
 from documind.core.config import settings
+from documind.documents import ocr as ocr_backend
 from documind.rag.pipeline import build_pipeline
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
@@ -48,14 +49,18 @@ async def index():
 @app.get("/api/v1/info", tags=["Info"])
 async def info():
     pipeline = getattr(app.state, "pipeline", None)
+    stats = pipeline.stats() if pipeline else {}
+    ocr_ready, ocr_reason = ocr_backend.status()
     return {
         "message": f"Welcome to {settings.APP_NAME}",
         "status": "running",
         "version": settings.APP_VERSION,
         "embedding_backend": settings.EMBEDDING_BACKEND,
         "answer_model": settings.GEMINI_MODEL if settings.GEMINI_API_KEY else "extractive",
-        "documents": len(pipeline.store.list_documents()) if pipeline else 0,
-        "chunks": pipeline.store.chunk_count() if pipeline else 0,
+        "documents": stats.get("documents", 0),
+        "chunks": stats.get("chunks", 0),
+        "ocr": {"available": ocr_ready, "reason": ocr_reason},
+        "indexing": "incremental",
     }
 
 
